@@ -1,60 +1,75 @@
-import os
+from pathlib import Path
 import json
-from PIL import Image
 
 import numpy as np
-import tensorflow as tf
 import streamlit as st
+import tensorflow as tf
+from PIL import Image, UnidentifiedImageError
+
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "trained_model" / "plant_disease_prediction_model.h5"
+CLASS_INDICES_PATH = BASE_DIR / "class_indices.json"
+IMAGE_SIZE = (224, 224)
+
+st.set_page_config(page_title="Plant Disease Classifier", page_icon="🌿")
+st.title("🌿 Plant Disease Classifier")
+st.write("Upload a plant leaf image to predict its disease category.")
 
 
-working_dir = os.path.dirname(os.path.abspath(__file__))
-model_path = f"{working_dir}/trained_model/plant_disease_prediction_model.h5"
-# Load the pre-trained model
-model = tf.keras.models.load_model(model_path)
-
-# loading the class names
-class_indices = json.load(open(f"{working_dir}/class_indices.json"))
+@st.cache_resource
+def load_model(model_path: str):
+    return tf.keras.models.load_model(model_path)
 
 
-# Function to Load and Preprocess the Image using Pillow
-def load_and_preprocess_image(image_path, target_size=(224, 224)):
-    # Load the image
-    img = Image.open(image_path)
-    # Resize the image
-    img = img.resize(target_size)
-    # Convert the image to a numpy array
-    img_array = np.array(img)
-    # Add batch dimension
-    img_array = np.expand_dims(img_array, axis=0)
-    # Scale the image values to [0, 1]
-    img_array = img_array.astype('float32') / 255.
-    return img_array
+def load_class_indices(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as file:
+        raw_mapping = json.load(file)
+    # JSON object keys are strings; normalize them to integer class indices.
+    return {int(index): name for index, name in raw_mapping.items()}
 
 
-# Function to Predict the Class of an Image
-def predict_image_class(model, image_path, class_indices):
-    preprocessed_img = load_and_preprocess_image(image_path)
-    predictions = model.predict(preprocessed_img)
-    predicted_class_index = np.argmax(predictions, axis=1)[0]
-    predicted_class_name = class_indices[str(predicted_class_index)]
-    return predicted_class_name
+def preprocess_image(image: Image.Image) -> np.ndarray:
+    image = image.convert("RGB").resize(IMAGE_SIZE)
+    image_array = np.asarray(image, dtype=np.float32) / 255.0
+    return np.expand_dims(image_array, axis=0)
 
 
-# Streamlit App
-st.title('Plant Disease Classifier')
+missing_files = [path for path in (MODEL_PATH, CLASS_INDICES_PATH) if not path.is_file()]
+if missing_files:
+    st.error("The application is missing required model files:")
+    for path in missing_files:
+        st.code(str(path.relative_to(BASE_DIR)))
+    st.info(
+        "Run the training notebook to generate the model and class_indices.json. "
+        "See the README for the required locations."
+    )
+    st.stop()
 
-uploaded_image = st.file_uploader("Upload an image...", type=["jpg", "jpeg", "png"])
+try:
+    model = load_model(str(MODEL_PATH))
+    class_indices = load_class_indices(CLASS_INDICES_PATH)
+except Exception as error:
+    st.error(f"Could not load the model files: {error}")
+    st.stop()
+
+uploaded_image = st.file_uploader(
+    "Choose a leaf image", type=["jpg", "jpeg", "png"]
+)
 
 if uploaded_image is not None:
-    image = Image.open(uploaded_image)
-    col1, col2 = st.columns(2)
+    try:
+        image = Image.open(uploaded_image).convert("RGB")
+        st.image(image, caption="Uploaded leaf image", width=300)
 
-    with col1:
-        resized_img = image.resize((150, 150))
-        st.image(resized_img)
+        if st.button("Classify", type="primary"):
+            input_array = preprocess_image(image)
+            predictions = model.predict(input_array, verbose=0)
+            predicted_index = int(np.argmax(predictions, axis=1)[0])
+            predicted_name = class_indices.get(predicted_index)
 
-    with col2:
-        if st.button('Classify'):
-            # Preprocess the uploaded image and predict the class
-            prediction = predict_image_class(model, uploaded_image, class_indices)
-            st.success(f'Prediction: {str(prediction)}')
+            if predicted_name is None:
+                st.error(f"No class name found for model output index {predicted_index}.")
+            else:
+                st.success(f"Prediction: {predicted_name.replace('___', ' — ').replace('_', ' ')}")
+    except (UnidentifiedImageError, OSError):
+        st.error("The uploaded file could not be read as an image. Please try another image.")
