@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local secrets and environment files
+kaggle.json
+.env
+.env.*
+!.env.example
+
+# Dataset and temporary downloads
+plantvillage-dataset.zip
+plantvillage\ dataset/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
